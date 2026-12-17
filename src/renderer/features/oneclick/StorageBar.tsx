@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { Bot, GitBranch, Shield } from 'lucide-react';
 import { formatBytes, type ProjectItem } from '../../types/nodevac';
 
 interface StorageBarProps {
@@ -10,6 +11,9 @@ interface StorageBarProps {
   staleAutoSelectedBytes: number;
   isDark: boolean;
   isScanning: boolean;
+  protectedCount?: number;
+  activeAgentCount?: number;
+  worktreeBytes?: number;
 }
 
 const SEGMENT_COLORS_DARK = ['#6366F1', '#3B82F6', '#0EA5E9', '#334155'];
@@ -24,6 +28,9 @@ export const StorageBar: React.FC<StorageBarProps> = ({
   staleAutoSelectedBytes,
   isDark,
   isScanning,
+  protectedCount = 0,
+  activeAgentCount = 0,
+  worktreeBytes = 0,
 }) => {
   const segments = useMemo(() => {
     if (projects.length === 0 || totalSizeBytes <= 0) return [];
@@ -58,6 +65,8 @@ export const StorageBar: React.FC<StorageBarProps> = ({
     staleAutoSelectedCount > 0 &&
     selectedCount === staleAutoSelectedCount &&
     selectedBytes === staleAutoSelectedBytes;
+
+  const hasMetadataStrip = activeAgentCount > 0 || protectedCount > 0 || worktreeBytes > 0;
 
   return (
     <section
@@ -158,6 +167,60 @@ export const StorageBar: React.FC<StorageBarProps> = ({
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Compact agent / protection / worktree metadata strip */}
+      {hasMetadataStrip && (
+        <div
+          className={`mt-2.5 pt-2 border-t flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] font-medium ${
+            isDark ? 'border-[#242935]' : 'border-slate-100'
+          }`}
+        >
+          {activeAgentCount > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 tabular-nums ${
+                isDark
+                  ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              }`}
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse motion-reduce:animate-none shrink-0"
+                aria-hidden="true"
+              />
+              <Bot className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>
+                {activeAgentCount} active {activeAgentCount === 1 ? 'agent' : 'agents'} protected
+              </span>
+            </span>
+          )}
+          {protectedCount > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 tabular-nums ${
+                isDark
+                  ? 'bg-violet-500/12 text-violet-300 border-violet-500/30'
+                  : 'bg-violet-50 text-violet-800 border-violet-200'
+              }`}
+            >
+              <Shield className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>
+                {protectedCount} pinned {protectedCount === 1 ? 'project' : 'projects'}
+              </span>
+            </span>
+          )}
+          {worktreeBytes > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 tabular-nums ${
+                isDark
+                  ? 'bg-sky-500/12 text-sky-300 border-sky-500/30'
+                  : 'bg-sky-50 text-sky-800 border-sky-200'
+              }`}
+            >
+              <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{formatBytes(worktreeBytes)} in idle worktrees</span>
+            </span>
+          )}
         </div>
       )}
     </section>
