@@ -29,6 +29,12 @@ pub struct ProjectItem {
     pub age_days: u64,
     pub package_manager: String,
     pub has_lockfile: bool,
+    pub is_worktree: bool,
+    pub agent_active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -148,6 +154,8 @@ fn build_project_item(nm_path: &Path, now_ms: u64) -> ProjectItem {
 
     let (package_manager, has_lockfile) = detect_package_manager(project_path);
     let (last_modified_ms, age_days) = detect_last_modified(project_path, nm_path, now_ms);
+    let (is_worktree, agent_active, agent_name, git_branch) =
+        detect_git_and_agent_info(project_path, now_ms);
 
     let nm_str = nm_path.to_string_lossy().into_owned();
     let project_str = project_path.to_string_lossy().into_owned();
@@ -163,6 +171,10 @@ fn build_project_item(nm_path: &Path, now_ms: u64) -> ProjectItem {
         age_days,
         package_manager: package_manager.to_string(),
         has_lockfile,
+        is_worktree,
+        agent_active,
+        agent_name,
+        git_branch,
     }
 }
 
@@ -210,9 +222,123 @@ pub fn detect_package_manager(project_path: &Path) -> (&'static str, bool) {
     }
 }
 
+const SOURCE_DIR_CANDIDATES: &[&str] = &["src", "app", "pages", "lib"];
+const AGENT_ACTIVE_WINDOW_MS: u64 = 15 * 60 * 1000;
+
+fn resolve_git_dir(project_path: &Path) -> Option<PathBuf> {
+    let dot_git = project_path.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    if dot_git.is_file() {
+        let content = fs::read_to_string(&dot_git).ok()?;
+        for line in content.lines() {
+            if let Some(rest) = line.trim().strip_prefix("gitdir:") {
+                let raw = rest.trim();
+                if !raw.is_empty() {
+                    let git_path = PathBuf::from(raw);
+                    return Some(if git_path.is_absolute() {
+                        git_path
+                    } else {
+                        project_path.join(git_path)
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+fn dir_or_children_max_mtime_ms(dir: &Path) -> Option<u64> {
+    let mut max_ms = file_mtime_ms(dir);
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if let Some(ms) = file_mtime_ms(&entry.path()) {
+                max_ms = Some(max_ms.map_or(ms, |cur| cur.max(ms)));
+            }
+        }
+    }
+    max_ms
+}
+
+fn is_recently_modified(path: &Path, now_ms: u64) -> bool {
+    let mtime_ms = if path.is_dir() {
+        dir_or_children_max_mtime_ms(path)
+    } else {
+        file_mtime_ms(path)
+    };
+    mtime_ms.is_some_and(|ms| now_ms.saturating_sub(ms) <= AGENT_ACTIVE_WINDOW_MS)
+}
+
+/// Detects git worktree status, current branch, and active AI agent / git lock indicators.
+pub fn detect_git_and_agent_info(
+    project_path: &Path,
+    now_ms: u64,
+) -> (bool, bool, Option<String>, Option<String>) {
+    let dot_git = project_path.join(".git");
+    let is_worktree = dot_git.is_file();
+    let git_dir = resolve_git_dir(project_path);
+
+    let git_branch = git_dir.as_ref().and_then(|dir| {
+        let head_content = fs::read_to_string(dir.join("HEAD")).ok()?;
+        let branch = head_content.trim().strip_prefix("ref: refs/heads/")?;
+        if branch.is_empty() {
+            None
+        } else {
+            Some(branch.to_string())
+        }
+    });
+
+    let has_index_lock = git_dir
+        .as_ref()
+        .is_some_and(|dir| dir.join("index.lock").exists());
+
+    let (agent_active, agent_name) = if has_index_lock {
+        (true, Some("Git / Agent lock".to_string()))
+    } else if project_path.join(".herdr").exists()
+        && is_recently_modified(&project_path.join(".herdr"), now_ms)
+    {
+        (true, Some("Herdr".to_string()))
+    } else if project_path.join(".claude").exists()
+        && is_recently_modified(&project_path.join(".claude"), now_ms)
+    {
+        (true, Some("Claude Code".to_string()))
+    } else if project_path.join(".codex").exists()
+        && is_recently_modified(&project_path.join(".codex"), now_ms)
+    {
+        (true, Some("Codex".to_string()))
+    } else if project_path.join(".cursor").exists()
+        && is_recently_modified(&project_path.join(".cursor"), now_ms)
+    {
+        (true, Some("Cursor".to_string()))
+    } else {
+        (false, None)
+    };
+
+    (is_worktree, agent_active, agent_name, git_branch)
+}
+
 fn detect_last_modified(project_path: &Path, nm_path: &Path, now_ms: u64) -> (u64, u64) {
-    let pkg_json = project_path.join("package.json");
-    let mtime_ms = file_mtime_ms(&pkg_json)
+    let mut freshest: Option<u64> = file_mtime_ms(&project_path.join("package.json"));
+
+    if let Some(git_dir) = resolve_git_dir(project_path) {
+        for rel in ["HEAD", "index", "logs/HEAD"] {
+            if let Some(ms) = file_mtime_ms(&git_dir.join(rel)) {
+                freshest = Some(freshest.map_or(ms, |cur| cur.max(ms)));
+            }
+        }
+    }
+
+    for dir_name in SOURCE_DIR_CANDIDATES {
+        let src_dir = project_path.join(dir_name);
+        if src_dir.is_dir() {
+            if let Some(ms) = dir_or_children_max_mtime_ms(&src_dir) {
+                freshest = Some(freshest.map_or(ms, |cur| cur.max(ms)));
+            }
+        }
+    }
+
+    let mtime_ms = freshest
         .or_else(|| {
             let p_ms = file_mtime_ms(project_path);
             let nm_ms = file_mtime_ms(nm_path);
@@ -349,6 +475,10 @@ mod tests {
         assert!(first.get("ageDays").is_some());
         assert!(first.get("packageManager").is_some());
         assert!(first.get("hasLockfile").is_some());
+        assert!(first.get("isWorktree").is_some());
+        assert!(first.get("agentActive").is_some());
+        assert!(first.get("agentName").is_none());
+        assert!(first.get("gitBranch").is_none());
     }
 
     #[cfg(unix)]
@@ -388,5 +518,99 @@ mod tests {
     fn test_scan_nonexistent_root_returns_err() {
         let res = scan_projects("/nonexistent/path/for/nodevac/test".to_string());
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_freshest_mtime_prevents_false_staleness() {
+        use std::time::Duration;
+
+        let dir = tempdir().unwrap();
+        let proj = dir.path().join("active-app");
+        let nm = proj.join("node_modules");
+        fs::create_dir_all(&nm).unwrap();
+
+        // Create an old package.json (60 days ago)
+        let pkg_path = proj.join("package.json");
+        write_bytes(&pkg_path, br#"{"name":"active-app"}"#);
+        let old_time = SystemTime::now() - Duration::from_secs(60 * 86_400);
+        File::options()
+            .write(true)
+            .open(&pkg_path)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+
+        let now_ms = current_time_ms();
+        let (_, age_only_pkg) = detect_last_modified(&proj, &nm, now_ms);
+        assert!(
+            age_only_pkg >= 59,
+            "expected old package.json alone to look stale, got {age_only_pkg} days"
+        );
+
+        // Touching src/ should make the project fresh (0 days old)
+        write_bytes(&proj.join("src/index.ts"), b"export const x = 1;");
+        let (_, age_with_src) = detect_last_modified(&proj, &nm, now_ms);
+        assert_eq!(age_with_src, 0);
+
+        // Remove src/ and touch .git/index instead -> still fresh
+        fs::remove_dir_all(proj.join("src")).unwrap();
+        write_bytes(&proj.join(".git/index"), b"DIRC");
+        let (_, age_with_git_index) = detect_last_modified(&proj, &nm, now_ms);
+        assert_eq!(age_with_git_index, 0);
+    }
+
+    #[test]
+    fn test_worktree_detection_and_branch_parsing() {
+        let dir = tempdir().unwrap();
+        let real_git_dir = dir.path().join("main-repo/.git/worktrees/feat-x");
+        write_bytes(&real_git_dir.join("HEAD"), b"ref: refs/heads/feat/worktree-ui\n");
+
+        let wt = dir.path().join("wt-app");
+        fs::create_dir_all(&wt).unwrap();
+        write_bytes(
+            &wt.join(".git"),
+            format!("gitdir: {}\n", real_git_dir.display()).as_bytes(),
+        );
+
+        let now_ms = current_time_ms();
+        let (is_worktree, agent_active, agent_name, git_branch) =
+            detect_git_and_agent_info(&wt, now_ms);
+
+        assert!(is_worktree);
+        assert!(!agent_active);
+        assert_eq!(agent_name, None);
+        assert_eq!(git_branch.as_deref(), Some("feat/worktree-ui"));
+    }
+
+    #[test]
+    fn test_git_index_lock_and_agent_indicators_and_serialization() {
+        let root = tempdir().unwrap();
+        let proj = root.path().join("locked-app");
+        write_bytes(&proj.join("package.json"), br#"{"name":"locked-app"}"#);
+        write_bytes(&proj.join("node_modules/pkg/index.js"), b"module.exports={};");
+        write_bytes(&proj.join(".git/HEAD"), b"ref: refs/heads/main\n");
+        write_bytes(&proj.join(".git/index.lock"), b"");
+
+        let summary = scan_projects(root.path().to_string_lossy().into_owned()).unwrap();
+        assert_eq!(summary.projects.len(), 1);
+        let item = &summary.projects[0];
+        assert!(!item.is_worktree);
+        assert!(item.agent_active);
+        assert_eq!(item.agent_name.as_deref(), Some("Git / Agent lock"));
+        assert_eq!(item.git_branch.as_deref(), Some("main"));
+
+        let json = serde_json::to_value(item).unwrap();
+        assert_eq!(json["isWorktree"], serde_json::json!(false));
+        assert_eq!(json["agentActive"], serde_json::json!(true));
+        assert_eq!(json["agentName"], serde_json::json!("Git / Agent lock"));
+        assert_eq!(json["gitBranch"], serde_json::json!("main"));
+
+        // Verify .herdr indicator when index.lock is removed
+        fs::remove_file(proj.join(".git/index.lock")).unwrap();
+        write_bytes(&proj.join(".herdr/session"), b"active");
+        let now_ms = current_time_ms();
+        let (_, agent_active, agent_name, _) = detect_git_and_agent_info(&proj, now_ms);
+        assert!(agent_active);
+        assert_eq!(agent_name.as_deref(), Some("Herdr"));
     }
 }

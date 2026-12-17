@@ -16,9 +16,11 @@
         "title": "NodeVac",
         "width": 1060,
         "height": 720,
-        "minWidth": 820,
+        "minWidth": 390,
         "minHeight": 560,
-        "resizable": true
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {
