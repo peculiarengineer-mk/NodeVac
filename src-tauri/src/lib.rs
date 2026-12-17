@@ -69,7 +69,13 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
             .map_err(|e| format!("Failed to reveal in Explorer: {e}"))?;
     }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "ios")]
+    {
+        let _ = canonical;
+        return Err("Reveal in Finder is not available on iOS".to_string());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios")))]
     {
         let open_target = canonical.parent().unwrap_or(&canonical);
         Command::new("xdg-open")
@@ -79,6 +85,59 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[tauri::command]
+fn open_trash() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home =
+            dirs::home_dir().ok_or_else(|| "Could not determine home directory".to_string())?;
+        Command::new("open")
+            .arg(home.join(".Trash"))
+            .spawn()
+            .map_err(|e| format!("Failed to open Trash: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("Opening Trash is not supported on this platform".into())
+    }
+}
+
+#[tauri::command]
+fn open_in_herdr(path: String) -> Result<(), String> {
+    let target = Path::new(&path);
+    if !target.exists() {
+        return Err(format!("Path does not exist: {path}"));
+    }
+
+    let canonical =
+        fs::canonicalize(target).map_err(|e| format!("Failed to resolve path ({path}): {e}"))?;
+
+    #[cfg(target_os = "macos")]
+    {
+        match Command::new("herdr").arg(&canonical).spawn() {
+            Ok(_) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Command::new("open")
+                    .arg("-a")
+                    .arg("Terminal")
+                    .arg(&canonical)
+                    .spawn()
+                    .map_err(|e| format!("Failed to open in Terminal: {e}"))?;
+                Ok(())
+            }
+            Err(err) => Err(format!("Failed to open in Herdr: {err}")),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = canonical;
+        Err("Opening in Herdr is only supported on macOS".to_string())
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -91,6 +150,8 @@ pub fn run() {
             scan_projects,
             clean_projects,
             reveal_in_finder,
+            open_trash,
+            open_in_herdr,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
