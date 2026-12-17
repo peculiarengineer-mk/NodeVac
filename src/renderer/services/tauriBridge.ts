@@ -1,10 +1,12 @@
-import type {
-  CleanItemResult,
-  CleanResult,
-  PackageManager,
-  ProjectItem,
-  RuntimeMode,
-  ScanSummary,
+import {
+  formatBytes,
+  type AgentProposal,
+  type CleanItemResult,
+  type CleanResult,
+  type PackageManager,
+  type ProjectItem,
+  type RuntimeMode,
+  type ScanSummary,
 } from '../types/nodevac';
 
 interface TauriInternals {
@@ -62,6 +64,10 @@ function createDemoProjects(rootPath: string): ProjectItem[] {
     ageDays: number;
     pm: PackageManager;
     hasLockfile: boolean;
+    isWorktree?: boolean;
+    agentActive?: boolean;
+    agentName?: string | null;
+    gitBranch?: string | null;
   }> = [
     {
       name: 'acme-web-monorepo',
@@ -116,6 +122,8 @@ function createDemoProjects(rootPath: string): ProjectItem[] {
       ageDays: 39,
       pm: 'bun',
       hasLockfile: true,
+      isWorktree: true,
+      gitBranch: 'agent/cleanup-wt',
     },
     {
       name: 'stripe-webhook-demo',
@@ -125,6 +133,8 @@ function createDemoProjects(rootPath: string): ProjectItem[] {
       ageDays: 54,
       pm: 'npm',
       hasLockfile: true,
+      isWorktree: true,
+      gitBranch: 'agent/cleanup-wt',
     },
     {
       name: 'realtime-collab-app',
@@ -134,6 +144,9 @@ function createDemoProjects(rootPath: string): ProjectItem[] {
       ageDays: 3,
       pm: 'pnpm',
       hasLockfile: true,
+      agentActive: true,
+      agentName: 'Herdr · Claude',
+      gitBranch: 'feat/live-cursors',
     },
     {
       name: 'nodevac-desktop',
@@ -143,6 +156,9 @@ function createDemoProjects(rootPath: string): ProjectItem[] {
       ageDays: 1,
       pm: 'npm',
       hasLockfile: true,
+      agentActive: true,
+      agentName: 'Herdr · Codex',
+      gitBranch: 'ui/ios-companion',
     },
     {
       name: 'cli-release-helper',
@@ -170,6 +186,10 @@ function createDemoProjects(rootPath: string): ProjectItem[] {
         ageDays: spec.ageDays,
         packageManager: spec.pm,
         hasLockfile: spec.hasLockfile,
+        isWorktree: spec.isWorktree ?? false,
+        agentActive: spec.agentActive ?? false,
+        agentName: spec.agentName ?? null,
+        gitBranch: spec.gitBranch ?? null,
       };
     })
     .sort((a, b) => b.sizeBytes - a.sizeBytes);
@@ -301,4 +321,71 @@ export async function revealInFinder(path: string): Promise<void> {
   if (electron?.openPath) {
     await electron.openPath(path);
   }
+}
+
+export async function openTrash(): Promise<void> {
+  const tauri = getTauriInternals();
+  if (tauri) {
+    await tauri.invoke<void>('open_trash');
+  }
+}
+
+export async function openInHerdr(path: string): Promise<void> {
+  const tauri = getTauriInternals();
+  if (tauri) {
+    await tauri.invoke<void>('open_in_herdr', { path });
+  }
+}
+
+const LARGE_PROPOSAL_THRESHOLD_BYTES = 500 * 1024 * 1024;
+
+export function buildAgentProposals(
+  projects: ProjectItem[],
+  staleDays: number,
+  protectedIds: string[]
+): AgentProposal[] {
+  const protectedSet = new Set(protectedIds);
+  const eligible = projects.filter(
+    (project) => !project.agentActive && !protectedSet.has(project.id)
+  );
+
+  const proposals: AgentProposal[] = [];
+  const now = Date.now();
+
+  const idleWorktrees = eligible.filter((project) => project.isWorktree);
+  if (idleWorktrees.length > 0) {
+    const totalBytes = idleWorktrees.reduce((sum, item) => sum + item.sizeBytes, 0);
+    const count = idleWorktrees.length;
+    proposals.push({
+      id: 'proposal-idle-worktrees',
+      agentName: 'Herdr · Disk Watch',
+      title: `Clean ${count} idle worktree${count === 1 ? '' : 's'}`,
+      description: `Reclaim ${formatBytes(totalBytes)} from ${count} inactive git worktree${count === 1 ? '' : 's'} with no active agent session.`,
+      projectIds: idleWorktrees.map((item) => item.id),
+      totalBytes,
+      createdAtMs: now,
+    });
+  }
+
+  const staleProjects = eligible.filter(
+    (project) => !project.isWorktree && project.ageDays >= staleDays
+  );
+  const staleTotalBytes = staleProjects.reduce((sum, item) => sum + item.sizeBytes, 0);
+  if (
+    staleProjects.length > 0 &&
+    (staleProjects.length >= 2 || staleTotalBytes >= LARGE_PROPOSAL_THRESHOLD_BYTES)
+  ) {
+    const count = staleProjects.length;
+    proposals.push({
+      id: 'proposal-stale-cleanup',
+      agentName: 'Herdr · Sweeper',
+      title: `Clean ${count} stale project${count === 1 ? '' : 's'}`,
+      description: `Move ${formatBytes(staleTotalBytes)} of node_modules untouched for ${staleDays}+ days to Trash.`,
+      projectIds: staleProjects.map((item) => item.id),
+      totalBytes: staleTotalBytes,
+      createdAtMs: now,
+    });
+  }
+
+  return proposals;
 }

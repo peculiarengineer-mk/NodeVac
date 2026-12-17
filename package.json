@@ -118,5 +118,8 @@
     "directories": {
       "output": "dist-electron"
     }
-  }
+  },
+  "browserslist": [
+    "defaults"
+  ]
 }
