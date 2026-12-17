@@ -37,6 +37,7 @@
     "docs": "typedoc",
     "docs:api": "typedoc --out docs/api",
     "docs:serve": "npx serve docs",
+    "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
   },
