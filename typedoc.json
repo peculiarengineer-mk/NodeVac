@@ -1,0 +1,19 @@
+{
+  "entryPoints": ["src/core"],
+  "entryPointStrategy": "expand",
+  "out": "docs/api",
+  "name": "NodeVac API Documentation",
+  "includeVersion": true,
+  "excludePrivate": true,
+  "excludeProtected": false,
+  "excludeExternals": true,
+  "readme": "docs/api/README.md",
+  "theme": "default",
+  "gitRevision": "main",
+  "plugin": ["typedoc-plugin-markdown"],
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "**/node_modules/**"
+  ]
+}
