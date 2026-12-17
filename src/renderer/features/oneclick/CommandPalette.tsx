@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
   FolderOpen,
+  GitBranch,
   Moon,
   RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Square,
   Sun,
   X,
@@ -27,14 +29,17 @@ interface CommandPaletteProps {
   onChooseFolder: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onSelectWorktrees?: () => void;
+  onOpenAgentChat?: (initialPrompt?: string) => void;
 }
 
 interface PaletteEntry {
   id: string;
-  group: 'Actions' | 'Projects';
+  group: 'AI Agent' | 'Actions' | 'Projects';
   label: string;
   sublabel?: string;
   meta?: string;
+  highlight?: boolean;
   icon: React.ReactNode;
   run: () => void;
 }
@@ -54,6 +59,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onChooseFolder,
   onToggleTheme,
   onOpenSettings,
+  onSelectWorktrees,
+  onOpenAgentChat,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -67,7 +74,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [open]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
-    const q = query.trim().toLowerCase();
+    const rawQuery = query.trim();
+    const q = rawQuery.toLowerCase();
 
     const actions: PaletteEntry[] = [
       {
@@ -80,6 +88,35 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      ...(onSelectWorktrees
+        ? [
+            {
+              id: 'action-select-worktrees',
+              group: 'Actions' as const,
+              label: 'Select idle worktrees',
+              icon: <GitBranch className="h-4 w-4 text-sky-400" aria-hidden="true" />,
+              run: () => {
+                onSelectWorktrees();
+                onClose();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenAgentChat
+        ? [
+            {
+              id: 'action-ask-agent',
+              group: 'Actions' as const,
+              label: 'Ask AI Agent…',
+              sublabel: 'Get help auditing or cleaning workspaces',
+              icon: <Sparkles className="h-4 w-4 text-violet-400" aria-hidden="true" />,
+              run: () => {
+                onClose();
+                onOpenAgentChat();
+              },
+            },
+          ]
+        : []),
       {
         id: 'action-clear',
         group: 'Actions',
@@ -172,7 +209,35 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       }));
 
-    return q ? [...projectEntries, ...filteredActions] : [...projectEntries.slice(0, 6), ...filteredActions];
+    const startsWithQuestion = rawQuery.startsWith('?');
+    const wordCount = rawQuery ? rawQuery.split(/\s+/).length : 0;
+    const promptQuery = startsWithQuestion ? rawQuery.slice(1).trim() : rawQuery;
+    const showAskAgentQuery =
+      Boolean(onOpenAgentChat) &&
+      rawQuery.length > 0 &&
+      (startsWithQuestion || (wordCount > 2 && projectEntries.length === 0));
+
+    const agentQueryEntries: PaletteEntry[] = showAskAgentQuery
+      ? [
+          {
+            id: 'agent-direct-query',
+            group: 'AI Agent',
+            label: `Ask Agent: "${promptQuery || rawQuery}"`,
+            sublabel: 'Send this prompt to AI Agent Chat',
+            meta: '↵ Ask',
+            highlight: true,
+            icon: <Sparkles className="h-4 w-4 text-violet-400" aria-hidden="true" />,
+            run: () => {
+              onClose();
+              onOpenAgentChat?.(promptQuery || rawQuery);
+            },
+          },
+        ]
+      : [];
+
+    return q
+      ? [...agentQueryEntries, ...projectEntries, ...filteredActions]
+      : [...projectEntries.slice(0, 6), ...filteredActions];
   }, [
     query,
     projects,
@@ -183,6 +248,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onClose,
     onSelectProject,
     onSelectStale,
+    onSelectWorktrees,
+    onOpenAgentChat,
     onClearSelection,
     onRescan,
     onChooseFolder,
@@ -223,7 +290,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-4 sm:pt-[12vh] px-4"
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
@@ -256,7 +323,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            placeholder="Search projects or run a command…"
+            placeholder={
+              onOpenAgentChat
+                ? 'Search projects, run a command, or type ? to ask AI…'
+                : 'Search projects or run a command…'
+            }
             aria-label="Search projects or commands"
             className={`w-full bg-transparent text-sm focus:outline-none ${
               isDark ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
@@ -282,7 +353,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         {/* Results list */}
-        <div className="max-h-80 overflow-y-auto py-1.5" role="listbox">
+        <div className="max-h-[50dvh] sm:max-h-80 overflow-y-auto py-1.5" role="listbox">
           {entries.length === 0 ? (
             <div className={`px-4 py-8 text-center text-xs ${isDark ? 'text-[#94A3B8]' : 'text-slate-500'}`}>
               No matching projects or commands.
@@ -293,12 +364,34 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               const prevGroup = idx > 0 ? entries[idx - 1].group : null;
               const showGroupHeader = entry.group !== prevGroup;
 
+              const rowClasses = entry.highlight
+                ? isActive
+                  ? isDark
+                    ? 'bg-gradient-to-r from-violet-500/25 to-indigo-500/25 text-violet-100'
+                    : 'bg-gradient-to-r from-violet-100 to-indigo-100 text-violet-950'
+                  : isDark
+                    ? 'bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'
+                    : 'bg-violet-50/80 text-violet-900 hover:bg-violet-100/80'
+                : isActive
+                  ? isDark
+                    ? 'bg-indigo-500/15 text-slate-100'
+                    : 'bg-indigo-50 text-slate-900'
+                  : isDark
+                    ? 'text-slate-300'
+                    : 'text-slate-700';
+
               return (
                 <React.Fragment key={entry.id}>
                   {showGroupHeader && (
                     <div
                       className={`px-3.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider ${
-                        isDark ? 'text-slate-500' : 'text-slate-400'
+                        entry.group === 'AI Agent'
+                          ? isDark
+                            ? 'text-violet-400'
+                            : 'text-violet-600'
+                          : isDark
+                            ? 'text-slate-500'
+                            : 'text-slate-400'
                       }`}
                     >
                       {entry.group}
@@ -310,15 +403,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     aria-selected={isActive}
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={entry.run}
-                    className={`flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs transition-colors ${
-                      isActive
-                        ? isDark
-                          ? 'bg-indigo-500/15 text-slate-100'
-                          : 'bg-indigo-50 text-slate-900'
-                        : isDark
-                          ? 'text-slate-300'
-                          : 'text-slate-700'
-                    }`}
+                    className={`flex w-full items-center gap-3 px-3.5 py-2.5 sm:py-2 text-left text-xs transition-colors ${rowClasses}`}
                   >
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                       {entry.icon}
@@ -326,7 +411,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">{entry.label}</div>
                       {entry.sublabel && (
-                        <div className={`truncate text-[11px] ${isDark ? 'text-[#94A3B8]' : 'text-slate-500'}`}>
+                        <div
+                          className={`truncate text-[11px] ${
+                            entry.highlight
+                              ? isDark
+                                ? 'text-violet-300/80'
+                                : 'text-violet-700/80'
+                              : isDark
+                                ? 'text-[#94A3B8]'
+                                : 'text-slate-500'
+                          }`}
+                        >
                           {entry.sublabel}
                         </div>
                       )}
@@ -334,7 +429,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     {entry.meta && (
                       <span
                         className={`shrink-0 text-[11px] tabular-nums ${
-                          isDark ? 'text-[#94A3B8]' : 'text-slate-500'
+                          entry.highlight
+                            ? isDark
+                              ? 'text-violet-300'
+                              : 'text-violet-700'
+                            : isDark
+                              ? 'text-[#94A3B8]'
+                              : 'text-slate-500'
                         }`}
                       >
                         {entry.meta}
