@@ -133,4 +133,4 @@ Configure data synchronization:
 - Verify sync credentials
 - Review conflict resolution settings
 
-For more help, visit our [support page](https://github.com/nodevac/nodevac-app/issues).
+For more help, visit our [support page](https://github.com/peculiarengineer-mk/NodeVac/issues).

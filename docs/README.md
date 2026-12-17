@@ -15,13 +15,13 @@ Welcome to the NodeVac documentation! This guide will help you get started with 
 ### Installation
 
 #### From Release (Recommended)
-1. Download the latest release for your platform from [Releases](https://github.com/nodevac/nodevac-app/releases)
+1. Download the latest release for your platform from [Releases](https://github.com/peculiarengineer-mk/NodeVac/releases)
 2. Install using the platform-specific installer
 3. Launch NodeVac from your applications folder
 
 #### From Source
 ```bash
-git clone https://github.com/nodevac/nodevac-app.git
+git clone https://github.com/peculiarengineer-mk/NodeVac.git
 cd nodevac-app
 npm install
 npm run build
@@ -36,4 +36,4 @@ npm start
 
 ## Support
 
-For issues and questions, please visit our [GitHub repository](https://github.com/nodevac/nodevac-app).
+For issues and questions, please visit our [GitHub repository](https://github.com/peculiarengineer-mk/NodeVac).
